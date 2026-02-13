@@ -1,0 +1,20 @@
+{
+  "name": "presentationrobot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-powered presentation generation platform",
+  "packageManager": "pnpm@9.12.3",
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "security:audit": "pnpm audit --audit-level high",
+    "lint": "turbo run lint",
+    "format": "turbo run format"
+  },
+  "devDependencies": {
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  }
+}

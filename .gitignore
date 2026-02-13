@@ -1,0 +1,15 @@
+node_modules
+.pnpm-store
+.turbo
+dist
+.next
+.env
+.env.*
+!.env.example
+coverage
+.DS_Store
+*.log
+*.tsbuildinfo
+.cache
+.vscode
+.idea

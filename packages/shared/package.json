@@ -1,0 +1,18 @@
+{
+  "name": "@presentationrobot/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "dev": "tsc -w -p tsconfig.json",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "echo \"No lint configured for @presentationrobot/shared\"",
+    "format": "echo \"No format configured for @presentationrobot/shared\""
+  },
+  "dependencies": {
+    "zod": "^3.23.8"
+  }
+}
