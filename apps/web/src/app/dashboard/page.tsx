@@ -3,7 +3,15 @@
 import { useRouter } from "next/navigation";
 import type { FormEvent, JSX } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { getGenerationJob, getMe, submitGenerationJob, type GenerationJobStatus } from "../../lib/api";
+import {
+  createPptxExport,
+  getExportDownloadUrl,
+  getExportStatus,
+  getGenerationJob,
+  getMe,
+  submitGenerationJob,
+  type GenerationJobStatus
+} from "../../lib/api";
 
 const ACCESS_TOKEN_KEY = "pr_access_token";
 const USER_NAME_KEY = "pr_user_name";
@@ -33,6 +41,7 @@ export default function DashboardPage(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [jobId, setJobId] = useState<string>("");
   const [result, setResult] = useState<GenerationJobStatus["result"] | null>(null);
+  const [exportStatus, setExportStatus] = useState<string>("Idle");
 
   const canSubmit = useMemo(() => {
     return form.topic.trim().length >= 3 && form.audience.trim().length >= 2 && form.slideCount >= 3 && form.slideCount <= 30;
@@ -81,6 +90,37 @@ export default function DashboardPage(): JSX.Element {
     localStorage.removeItem(ACCESS_TOKEN_KEY);
     localStorage.removeItem(USER_NAME_KEY);
     router.push("/login");
+  }
+
+  async function handleExport(): Promise<void> {
+    if (!accessToken || !jobId) {
+      return;
+    }
+    try {
+      setExportStatus("Queueing export...");
+      const { exportId } = await createPptxExport(accessToken, jobId);
+      setExportStatus(`Export queued: ${exportId}`);
+      const interval = setInterval(() => {
+        void getExportStatus(accessToken, exportId)
+          .then((status) => {
+            setExportStatus(`Export ${status.state}`);
+            if (status.state === "completed") {
+              clearInterval(interval);
+              window.open(getExportDownloadUrl(exportId), "_blank");
+            }
+            if (status.state === "failed") {
+              clearInterval(interval);
+              setExportStatus(`Export failed: ${status.failureReason ?? "unknown"}`);
+            }
+          })
+          .catch(() => {
+            clearInterval(interval);
+            setExportStatus("Failed to poll export status");
+          });
+      }, 2000);
+    } catch (error) {
+      setExportStatus(error instanceof Error ? error.message : "Export request failed");
+    }
   }
 
   useEffect(() => {
@@ -198,6 +238,14 @@ export default function DashboardPage(): JSX.Element {
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-300">Job Status</h2>
           <p className="mt-3 rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-slate-200">{status}</p>
           {jobId ? <p className="mt-3 text-xs text-slate-400">Job ID: {jobId}</p> : null}
+          {result ? (
+            <>
+              <button className="btn-primary mt-4 w-full" onClick={handleExport}>
+                Export PPTX
+              </button>
+              <p className="mt-3 text-xs text-slate-400">{exportStatus}</p>
+            </>
+          ) : null}
         </aside>
       </section>
 

@@ -83,3 +83,42 @@ export async function getGenerationJob(accessToken: string, jobId: string): Prom
   }
   return response.json() as Promise<GenerationJobStatus>;
 }
+
+export type ExportStatus = {
+  exportId: string;
+  state: string;
+  failureReason?: string;
+  downloadUrl?: string;
+};
+
+export async function createPptxExport(accessToken: string, generationJobId: string): Promise<{ exportId: string }> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/exports/pptx`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`
+    },
+    body: JSON.stringify({ generationJobId })
+  });
+  if (!response.ok) {
+    throw new Error("Failed to create export");
+  }
+  return response.json() as Promise<{ exportId: string }>;
+}
+
+export async function getExportStatus(accessToken: string, exportId: string): Promise<ExportStatus> {
+  const response = await fetch(`${API_BASE_URL}/api/v1/exports/${exportId}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`
+    }
+  });
+  if (!response.ok) {
+    throw new Error("Failed to fetch export status");
+  }
+  return response.json() as Promise<ExportStatus>;
+}
+
+export function getExportDownloadUrl(exportId: string): string {
+  return `${API_BASE_URL}/api/v1/exports/${exportId}/download`;
+}

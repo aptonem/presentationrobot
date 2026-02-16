@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -6,10 +7,13 @@ import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance } from "fastify";
 import { Queue } from "bullmq";
 import IORedis from "ioredis";
+import { Pool } from "pg";
 import { authUserSchema, generationRequestSchema, QUEUES } from "@presentationrobot/shared";
 import { env, getCorsOrigins } from "./config/env.js";
 import { RefreshTokenStore } from "./auth/refresh-token-store.js";
 import { ttlToMs } from "./auth/time.js";
+import { PostgresJobRepository, type JobRepository } from "./db/job-repository.js";
+import { PostgresExportRepository, type ExportRepository } from "./db/export-repository.js";
 const demoUser = authUserSchema.parse({
   id: "11111111-1111-4111-8111-111111111111",
   email: "demo@presentationrobot.dev",
@@ -28,6 +32,7 @@ type GenerationQueue = {
     name: string,
     data: unknown,
     opts?: {
+      jobId?: string;
       attempts: number;
       removeOnComplete: number;
       backoff: {
@@ -36,17 +41,31 @@ type GenerationQueue = {
       };
     }
   ) => Promise<{ id: string | number }>;
-  getJob: (id: string) => Promise<{
-    id: string | number;
-    getState: () => Promise<string>;
-    returnvalue?: unknown;
-    failedReason?: string;
-  } | null>;
+  close: () => Promise<void>;
+};
+
+type ExportQueue = {
+  add: (
+    name: string,
+    data: unknown,
+    opts?: {
+      jobId?: string;
+      attempts: number;
+      removeOnComplete: number;
+      backoff: {
+        type: "exponential";
+        delay: number;
+      };
+    }
+  ) => Promise<{ id: string | number }>;
   close: () => Promise<void>;
 };
 
 type BuildAppOptions = {
   generationQueue?: GenerationQueue;
+  exportQueue?: ExportQueue;
+  jobRepository?: JobRepository;
+  exportRepository?: ExportRepository;
 };
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -63,6 +82,24 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const generationQueue: GenerationQueue =
     options.generationQueue ??
     new Queue(QUEUES.GENERATION, { connection: redisConnection as IORedis });
+  const exportQueue: ExportQueue =
+    options.exportQueue ??
+    new Queue(QUEUES.EXPORT, { connection: redisConnection as IORedis });
+  const pgPool =
+    options.jobRepository === undefined
+      ? new Pool({
+          host: env.PGHOST,
+          port: env.PGPORT,
+          user: env.PGUSER,
+          password: env.PGPASSWORD,
+          database: env.PGDATABASE
+        })
+      : null;
+  const jobRepository = options.jobRepository ?? new PostgresJobRepository(pgPool as Pool);
+  const exportRepository = options.exportRepository ?? new PostgresExportRepository(pgPool as Pool);
+
+  void jobRepository.init();
+  void exportRepository.init();
 
   const app = Fastify({
     logger: {
@@ -207,20 +244,27 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.post("/api/v1/generation/jobs", async (request, reply) => {
     let payload;
+    let auth: TokenPayload;
     try {
-      await request.jwtVerify<TokenPayload>();
+      auth = await request.jwtVerify<TokenPayload>();
       payload = generationRequestSchema.parse(request.body);
     } catch {
       return reply.status(401).send({ code: "unauthorized_or_invalid_payload" });
     }
 
     const job = await generationQueue.add("generate-deck", payload, {
+      jobId: randomUUID(),
       attempts: 3,
       removeOnComplete: 100,
       backoff: {
         type: "exponential",
         delay: 1000
       }
+    });
+    await jobRepository.createQueuedJob({
+      queueJobId: String(job.id),
+      userId: auth.sub,
+      requestPayload: payload
     });
 
     return reply.status(202).send({
@@ -231,28 +275,122 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.get("/api/v1/generation/jobs/:jobId", async (request, reply) => {
     const { jobId } = request.params as { jobId: string };
+    let auth: TokenPayload;
     try {
-      await request.jwtVerify<TokenPayload>();
+      auth = await request.jwtVerify<TokenPayload>();
     } catch {
       return reply.status(401).send({ code: "unauthorized" });
     }
 
-    const job = await generationQueue.getJob(jobId);
+    const job = await jobRepository.getByQueueJobIdForUser(jobId, auth.sub);
     if (!job) {
       return reply.status(404).send({ code: "job_not_found" });
     }
 
-    const state = await job.getState();
     return {
-      jobId: job.id,
-      state,
-      result: state === "completed" ? job.returnvalue : undefined,
-      failureReason: state === "failed" ? job.failedReason : undefined
+      jobId: job.queueJobId,
+      state: job.status,
+      result: job.status === "completed" ? job.resultPayload : undefined,
+      failureReason: job.status === "failed" ? job.failureReason : undefined
     };
+  });
+
+  app.post("/api/v1/exports/pptx", async (request, reply) => {
+    const body = request.body as { generationJobId?: string } | undefined;
+    let auth: TokenPayload;
+    try {
+      auth = await request.jwtVerify<TokenPayload>();
+    } catch {
+      return reply.status(401).send({ code: "unauthorized" });
+    }
+    if (!body?.generationJobId) {
+      return reply.status(400).send({ code: "generation_job_id_required" });
+    }
+
+    const job = await jobRepository.getByQueueJobIdForUser(body.generationJobId, auth.sub);
+    if (!job) {
+      return reply.status(404).send({ code: "generation_job_not_found" });
+    }
+    if (job.status !== "completed") {
+      return reply.status(409).send({ code: "generation_not_completed" });
+    }
+
+    const exportId = randomUUID();
+    await exportRepository.createQueuedExport({
+      id: exportId,
+      generationJobId: body.generationJobId,
+      userId: auth.sub
+    });
+    await exportQueue.add(
+      "export-pptx",
+      {
+        exportId,
+        generationJobId: body.generationJobId,
+        userId: auth.sub
+      },
+      {
+        jobId: exportId,
+        attempts: 3,
+        removeOnComplete: 100,
+        backoff: {
+          type: "exponential",
+          delay: 1000
+        }
+      }
+    );
+
+    return reply.status(202).send({
+      exportId,
+      status: "queued"
+    });
+  });
+
+  app.get("/api/v1/exports/:exportId", async (request, reply) => {
+    const { exportId } = request.params as { exportId: string };
+    let auth: TokenPayload;
+    try {
+      auth = await request.jwtVerify<TokenPayload>();
+    } catch {
+      return reply.status(401).send({ code: "unauthorized" });
+    }
+    const item = await exportRepository.getByIdForUser(exportId, auth.sub);
+    if (!item) {
+      return reply.status(404).send({ code: "export_not_found" });
+    }
+    return {
+      exportId: item.id,
+      state: item.status,
+      failureReason: item.status === "failed" ? item.failureReason : undefined,
+      downloadUrl: item.status === "completed" ? `/api/v1/exports/${item.id}/download` : undefined
+    };
+  });
+
+  app.get("/api/v1/exports/:exportId/download", async (request, reply) => {
+    const { exportId } = request.params as { exportId: string };
+    let auth: TokenPayload;
+    try {
+      auth = await request.jwtVerify<TokenPayload>();
+    } catch {
+      return reply.status(401).send({ code: "unauthorized" });
+    }
+    const item = await exportRepository.getByIdForUser(exportId, auth.sub);
+    if (!item) {
+      return reply.status(404).send({ code: "export_not_found" });
+    }
+    if (item.status !== "completed" || !item.fileData) {
+      return reply.status(409).send({ code: "export_not_ready" });
+    }
+    reply.header("Content-Type", item.contentType ?? "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+    reply.header("Content-Disposition", `attachment; filename="${item.fileName ?? `${item.id}.pptx`}"`);
+    return reply.send(item.fileData);
   });
 
   app.addHook("onClose", async () => {
     await generationQueue.close();
+    await exportQueue.close();
+    if (pgPool) {
+      await pgPool.end();
+    }
     if (redisConnection) {
       await redisConnection.quit();
     }

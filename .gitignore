@@ -13,3 +13,4 @@ coverage
 .cache
 .vscode
 .idea
+test.env

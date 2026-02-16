@@ -11,6 +11,7 @@ AI destekli sunum uretim platformu. Bu repo, Gamma benzeri "metinden sunum olust
 
 ## Dokumanlar
 
+- `PROJECT_STATUS.md`: Anlik ilerleme, tamamlananlar ve siradaki adimlar
 - `docs/01-product-requirements.md`: Urun kapsamı, MVP ve kabul kriterleri
 - `docs/02-system-architecture.md`: Servis mimarisi ve teknik kararlar
 - `docs/03-infrastructure-and-deployment.md`: VM/Cloud/K8s deployment modelleri
@@ -98,3 +99,7 @@ Not:
 - `POST /api/v1/auth/logout`
 - `GET /api/v1/me`
 - `POST /api/v1/generation/jobs`
+- `GET /api/v1/generation/jobs/:jobId`
+- `POST /api/v1/exports/pptx`
+- `GET /api/v1/exports/:exportId`
+- `GET /api/v1/exports/:exportId/download`

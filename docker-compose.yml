@@ -9,7 +9,7 @@ services:
   web:
     image: node:22-alpine
     working_dir: /workspace
-    command: sh -c "corepack enable && pnpm --filter @presentationrobot/web dev"
+    command: sh -c "corepack enable && pnpm install && pnpm --filter @presentationrobot/web dev"
     restart: unless-stopped
     environment:
       NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
@@ -26,7 +26,7 @@ services:
   api:
     image: node:22-alpine
     working_dir: /workspace
-    command: sh -c "corepack enable && pnpm --filter @presentationrobot/api dev"
+    command: sh -c "corepack enable && pnpm install && pnpm --filter @presentationrobot/api dev"
     restart: unless-stopped
     environment:
       NODE_ENV: development
@@ -36,6 +36,11 @@ services:
       CORS_ORIGINS: http://localhost:3000
       REDIS_HOST: redis
       REDIS_PORT: 6379
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: presentationrobot
       JWT_ACCESS_SECRET: "dev_access_secret_please_change_32_chars_min"
       JWT_REFRESH_SECRET: "dev_refresh_secret_please_change_32_chars_min"
       ACCESS_TOKEN_TTL: 15m
@@ -55,13 +60,18 @@ services:
   worker:
     image: node:22-alpine
     working_dir: /workspace
-    command: sh -c "corepack enable && pnpm --filter @presentationrobot/worker dev"
+    command: sh -c "corepack enable && pnpm install && pnpm --filter @presentationrobot/worker dev"
     restart: unless-stopped
     environment:
       NODE_ENV: development
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      OPENAI_API_KEY: ..
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: presentationrobot
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL_OUTLINE: gpt-4.1-nano
       OPENAI_MODEL_SLIDES: gpt-4.1-mini
     volumes:
